@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Desvie! — Mini game</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: radial-gradient(circle at top, #243b68, #101629 65%);
+    color: #f5f7ff; font-family: system-ui, Arial, sans-serif;
+    padding: 18px;
+  }
+  .game { width: min(100%, 520px); text-align: center; }
+  h1 { margin: 0 0 5px; font-size: 2.2rem; letter-spacing: 1px; }
+  .sub { color: #bdc9e8; margin: 0 0 14px; }
+  .hud { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .pill { background: #202c49; border: 1px solid #40527b; border-radius: 12px; padding: 9px 15px; flex: 1; }
+  .pill strong { color: #7ef3d0; }
+  canvas {
+    width: 100%; aspect-ratio: 4 / 5; display: block;
+    background: linear-gradient(#111d36, #17294a);
+    border: 2px solid #536a9b; border-radius: 18px;
+    box-shadow: 0 16px 45px #0008; touch-action: none;
+  }
+  .controls { display: flex; justify-content: center; gap: 16px; margin: 14px 0 8px; }
+  button {
+    border: 0; border-radius: 14px; padding: 13px 25px; font-size: 1rem;
+    font-weight: 750; color: #101629; background: #7ef3d0; cursor: pointer;
+    box-shadow: 0 4px 0 #36a98d; touch-action: manipulation;
+  }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 #36a98d; }
+  #start { background: #ffd166; box-shadow: 0 4px 0 #b98520; }
+  .hint { color: #bdc9e8; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main class="game">
+  <h1>⚡ DESVIE!</h1>
+  <p class="sub">Quanto tempo você consegue sobreviver?</p>
+  <div class="hud">
+    <div class="pill">Pontos: <strong id="score">0</strong></div>
+    <div class="pill">Recorde: <strong id="best">0</strong></div>
+  </div>
+  <canvas id="board" width="480" height="600" aria-label="Jogo de desviar dos blocos"></canvas>
+  <div class="controls">
+    <button id="left" aria-label="Mover para a esquerda">⬅️</button>
+    <button id="start">Começar</button>
+    <button id="right" aria-label="Mover para a direita">➡️</button>
+  </div>
+  <p class="hint">Use ← → no teclado ou os botões na tela. Desvie dos blocos vermelhos!</p>
+</main>
+<script>
+(() => {
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const startBtn = document.getElementById('start');
+  const W = canvas.width, H = canvas.height;
+  let player, blocks, score, running, last, spawn, raf, best = 0;
+  try { best = Number(localStorage.getItem('desvieBest') || 0); } catch(e) {}
+  bestEl.textContent = best;
+
+  function reset() {
+    player = { x: W/2 - 22, y: H - 75, w: 44, h: 44, speed: 6.5 };
+    blocks = []; score = 0; spawn = 0; last = 0;
+    scoreEl.textContent = '0';
+  }
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = '#ffffff12'; ctx.lineWidth = 1;
+    for (let x=30; x<W; x+=60) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+    for (let y=20; y<H; y+=60) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+    // player
+    ctx.fillStyle = '#7ef3d0';
+    ctx.shadowColor = '#7ef3d0'; ctx.shadowBlur = 18;
+    ctx.beginPath(); ctx.roundRect(player.x, player.y, player.w, player.h, 11); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#12334a'; ctx.font = '25px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('★', player.x + player.w/2, player.y + 31);
+    // blocks
+    for (const b of blocks) {
+      ctx.fillStyle = '#ff647c'; ctx.shadowColor = '#ff647c'; ctx.shadowBlur = 12;
+      ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 7); ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    if (!running) {
+      ctx.fillStyle = '#081225aa'; ctx.fillRect(0,0,W,H);
+      ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
+      ctx.font = 'bold 34px system-ui';
+      ctx.fillText(score ? 'Fim de jogo!' : 'Preparado?', W/2, H/2 - 12);
+      ctx.font = '18px system-ui'; ctx.fillStyle = '#cbd8f5';
+      ctx.fillText(score ? 'Toque em Começar para tentar de novo' : 'Toque em Começar!', W/2, H/2 + 28);
+    }
+  }
+  const keys = {};
+  function move(dir) { if (player) player.x = Math.max(0, Math.min(W-player.w, player.x + dir*player.speed*1.8)); }
+  document.addEventListener('keydown', e => {
+    if (['ArrowLeft','ArrowRight'].includes(e.key)) e.preventDefault();
+    keys[e.key] = true;
+  });
+  document.addEventListener('keyup', e => keys[e.key] = false);
+  function holdButton(id, dir) {
+    const btn = document.getElementById(id);
+    let timer;
+    const down = e => { e.preventDefault(); move(dir); timer = setInterval(() => move(dir), 55); };
+    const up = () => { clearInterval(timer); };
+    btn.addEventListener('pointerdown', down);
+    ['pointerup','pointerleave','pointercancel'].forEach(ev => btn.addEventListener(ev, up));
+  }
+  holdButton('left', -1); holdButton('right', 1);
+
+  function loop(t) {
+    if (!running) return;
+    const dt = Math.min((t-last)/16.67 || 1, 2); last = t;
+    if (keys.ArrowLeft || keys.a || keys.A) player.x -= player.speed*dt;
+    if (keys.ArrowRight || keys.d || keys.D) player.x += player.speed*dt;
+    player.x = Math.max(0, Math.min(W-player.w, player.x));
+    spawn += dt;
+    const interval = Math.max(22, 55 - score/8);
+    if (spawn > interval) {
+      spawn = 0;
+      const size = 25 + Math.random()*35;
+      blocks.push({ x: Math.random()*(W-size), y: -size, w: size, h: size, speed: 3 + Math.random()*2 + score/180 });
+    }
+    for (const b of blocks) b.y += b.speed*dt;
+    blocks = blocks.filter(b => b.y < H+50);
+    for (const b of blocks) {
+      if (player.x < b.x+b.w-5 && player.x+player.w > b.x+5 &&
+          player.y < b.y+b.h-5 && player.y+player.h > b.y+5) {
+        running = false; startBtn.textContent = 'Jogar novamente';
+        draw(); return;
+      }
+    }
+    score += dt * 0.12;
+    scoreEl.textContent = Math.floor(score);
+    const whole = Math.floor(score);
+    if (whole > best) {
+      best = whole; bestEl.textContent = best;
+      try { localStorage.setItem('desvieBest', String(best)); } catch(e) {}
+    }
+    draw(); raf = requestAnimationFrame(loop);
+  }
+  startBtn.addEventListener('click', () => {
+    cancelAnimationFrame(raf); reset(); running = true;
+    startBtn.textContent = 'Reiniciar'; draw(); raf = requestAnimationFrame(loop);
+  });
+  reset(); running = false; draw();
+})();
+</script>
+</body>
+</html>
